@@ -69,3 +69,41 @@ def build_row(rec: ProjectRecord) -> dict:
         "Estado": estado,
         "Archivo origen": str(rec.archivo_origen),
     }
+
+
+_MASTER_COLUMNS = [
+    "Mes", "Proyecto", "Cliente", "Producto", "NV", "Vendedor",
+    "Costo total", "Precio venta", "Descuento (%)", "Ganancia",
+    "Margen %", "Estado", "Archivo origen",
+]
+
+
+def _mes_sort_key(mes: str) -> int:
+    try:
+        return _MES_ORDER.index(mes)
+    except ValueError:
+        return 999  # unknown months sort to the end
+
+
+def _nv_sort_key(nv: str):
+    """Sort numeric NVs first (ascending), then non-numeric alphabetically."""
+    try:
+        return (0, int(nv))
+    except (ValueError, TypeError):
+        return (1, str(nv))
+
+
+def build_maestra(records: list[ProjectRecord]) -> pd.DataFrame:
+    """Build the 13-column master DataFrame from parsed records.
+
+    Always returns a DataFrame with the canonical columns even if empty,
+    sorted by Mes (cronological) then by NV (numeric first)."""
+    rows = [build_row(r) for r in records]
+    df = pd.DataFrame(rows, columns=_MASTER_COLUMNS)
+    if df.empty:
+        return df
+    df["_mes_sort"] = df["Mes"].map(_mes_sort_key)
+    df["_nv_sort"] = df["NV"].map(_nv_sort_key)
+    df = df.sort_values(by=["_mes_sort", "_nv_sort"]).reset_index(drop=True)
+    df = df.drop(columns=["_mes_sort", "_nv_sort"])
+    return df
