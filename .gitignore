@@ -1,0 +1,10 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Analista de costos outputs (regenerable)
+data/Maestra*.xlsx
+data/proyectos.csv
+data/anomalias.csv
+!data/.gitkeep
