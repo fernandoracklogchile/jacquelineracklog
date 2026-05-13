@@ -39,6 +39,33 @@ def _check_record(rec: ProjectRecord) -> list[Anomaly]:
             mensaje="No se encontró 'COSTO FINAL PROYECTO + CIF' en el xlsx",
         ))
 
+    # WARN: NV mismatch
+    if rec.nv_xlsx is not None and rec.nv_folder != "XXX":
+        if str(rec.nv_xlsx).strip() != str(rec.nv_folder).strip():
+            findings.append(Anomaly(
+                severidad="WARN",
+                tipo="NV_MISMATCH",
+                nv=rec.nv_folder,
+                archivo=rec.archivo_origen,
+                mensaje=f"NV difiere: folder={rec.nv_folder} xlsx={rec.nv_xlsx}",
+            ))
+
+    # WARN: Ganancia calculada diverge de la del xlsx
+    if (
+        rec.costo_total is not None
+        and rec.precio_venta_vendedor is not None
+        and rec.ganancia_xlsx is not None
+    ):
+        calc = rec.precio_venta_vendedor - rec.costo_total
+        if abs(calc - rec.ganancia_xlsx) > 1.0:
+            findings.append(Anomaly(
+                severidad="WARN",
+                tipo="GANANCIA_DIVERGE",
+                nv=rec.nv_folder,
+                archivo=rec.archivo_origen,
+                mensaje=f"Ganancia calc={calc:.2f} xlsx={rec.ganancia_xlsx:.2f}",
+            ))
+
     return findings
 
 
