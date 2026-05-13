@@ -66,9 +66,49 @@ def _check_record(rec: ProjectRecord) -> list[Anomaly]:
                 mensaje=f"Ganancia calc={calc:.2f} xlsx={rec.ganancia_xlsx:.2f}",
             ))
 
+    # WARN: Producto no normalizado
+    if normalize_producto(rec.producto_raw) == "OTRO":
+        findings.append(Anomaly(
+            severidad="WARN",
+            tipo="PRODUCTO_NO_NORMALIZADO",
+            nv=rec.nv_folder,
+            archivo=rec.archivo_origen,
+            mensaje=f"Producto '{rec.producto_raw}' no mapea a RS/AR/ACC",
+        ))
+
+    # WARN: Margen negativo
+    if (
+        rec.costo_total is not None
+        and rec.precio_venta_vendedor is not None
+        and rec.precio_venta_vendedor - rec.costo_total < 0
+    ):
+        findings.append(Anomaly(
+            severidad="WARN",
+            tipo="MARGEN_NEGATIVO",
+            nv=rec.nv_folder,
+            archivo=rec.archivo_origen,
+            mensaje=f"Pérdida: costo={rec.costo_total:.2f} precio={rec.precio_venta_vendedor:.2f}",
+        ))
+
     return findings
 
 
 def _check_duplicates(records: list[ProjectRecord]) -> list[Anomaly]:
-    """Stub for now — implemented in T12."""
-    return []
+    """Flag folders that contain multiple xlsx with different costo_total."""
+    by_folder: dict = defaultdict(list)
+    for rec in records:
+        by_folder[rec.archivo_origen.parent].append(rec)
+    findings: list[Anomaly] = []
+    for folder, recs in by_folder.items():
+        if len(recs) > 1:
+            costos = {r.costo_total for r in recs}
+            if len(costos) > 1:
+                files = ", ".join(r.archivo_origen.name for r in recs)
+                findings.append(Anomaly(
+                    severidad="WARN",
+                    tipo="XLSX_DUPLICADO",
+                    nv=recs[0].nv_folder,
+                    archivo=folder,
+                    mensaje=f"Folder con {len(recs)} xlsx con costos distintos: {files}",
+                ))
+    return findings
