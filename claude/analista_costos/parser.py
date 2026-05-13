@@ -5,6 +5,8 @@ from pathlib import Path
 
 import openpyxl
 
+from claude.analista_costos.models import ProjectRecord
+
 
 @dataclass
 class FolderInfo:
@@ -121,3 +123,27 @@ def extract_xlsx_summary(xlsx_path: Path) -> dict:
         "precio_venta_vendedor": _find_label_value(ws, _LABEL_PRECIO_VENDEDOR, min_numeric=1000.0),
         "ganancia_xlsx": _find_label_value(ws, _LABEL_GANANCIA, min_numeric=-1e12),
     }
+
+
+def parse_project_xlsx(path: Path) -> ProjectRecord:
+    """Parse a project xlsx given its full path. Combines folder info
+    + xlsx summary into a ProjectRecord. Raises if folder layout is
+    unparseable or COSTO PROY sheet missing."""
+    folder = parse_folder_info(path)
+    summary = extract_xlsx_summary(path)
+    return ProjectRecord(
+        mes=folder.mes,
+        nv_folder=folder.nv_folder,
+        cliente=folder.cliente,
+        producto_raw=folder.producto_raw,
+        archivo_origen=path,
+        proyecto=summary["proyecto"],
+        nv_xlsx=summary["nv_xlsx"],
+        vendedor=summary["vendedor"],
+        cif=summary["cif"],
+        ga=summary["ga"],
+        costo_total=summary["costo_total"],
+        precio_venta_lista=summary["precio_venta_lista"],
+        precio_venta_vendedor=summary["precio_venta_vendedor"],
+        ganancia_xlsx=summary["ganancia_xlsx"],
+    )
