@@ -90,6 +90,33 @@ def _check_record(rec: ProjectRecord) -> list[Anomaly]:
             mensaje=f"Pérdida: costo={rec.costo_total:.2f} precio={rec.precio_venta_vendedor:.2f}",
         ))
 
+    # INFO: Sin Precio Venta cargado
+    if rec.costo_total is not None and rec.precio_venta_vendedor is None:
+        findings.append(Anomaly(
+            severidad="INFO",
+            tipo="SIN_PRECIO_VENTA",
+            nv=rec.nv_folder,
+            archivo=rec.archivo_origen,
+            mensaje="Costo cargado pero Precio Venta vacío (Ganancia=0 por convención)",
+        ))
+
+    # INFO: Margen bajo (estrictamente entre 0 y 0.10)
+    if (
+        rec.costo_total is not None
+        and rec.precio_venta_vendedor is not None
+        and rec.precio_venta_vendedor > 0
+    ):
+        ganancia = rec.precio_venta_vendedor - rec.costo_total
+        margen = ganancia / rec.precio_venta_vendedor
+        if 0 < margen < 0.10:
+            findings.append(Anomaly(
+                severidad="INFO",
+                tipo="MARGEN_BAJO",
+                nv=rec.nv_folder,
+                archivo=rec.archivo_origen,
+                mensaje=f"Margen bajo: {margen:.2%}",
+            ))
+
     return findings
 
 
