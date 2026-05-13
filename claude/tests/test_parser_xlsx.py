@@ -57,3 +57,81 @@ def test_returns_none_for_missing_labels(tmp_path):
     assert summary["proyecto"] is None
     assert summary["costo_total"] is None
     assert summary["precio_venta_vendedor"] is None
+
+
+def test_extracts_from_np_format(np_xlsx_path):
+    """NP files use different labels (COSTO + CIF + GASTOS, PRECIO VENTA REAL,
+    GANANCIA MATERIALES). The parser should extract from these aliases."""
+    summary = extract_xlsx_summary(np_xlsx_path)
+    assert summary["proyecto"] == "FPG SPA"
+    assert summary["costo_total"] == pytest.approx(1_527_713.60)
+    assert summary["precio_venta_vendedor"] == pytest.approx(2_174_843.0)
+    assert summary["ganancia_xlsx"] == pytest.approx(647_129.40)
+
+
+def _build_min(tmp_path, name, labels_and_values):
+    """Helper: build a minimal xlsx with just the given (label, value) pairs
+    in COSTO PROY. Labels in column A, values in column B."""
+    p = tmp_path / name
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "COSTO PROY"
+    for i, (label, value) in enumerate(labels_and_values, start=1):
+        ws.cell(row=i, column=1, value=label)
+        ws.cell(row=i, column=2, value=value)
+    wb.save(p)
+    return p
+
+
+def test_costo_with_typo_no_space_before_cif(tmp_path):
+    """Real file has 'COSTO FINAL PROYECTO +CIF + GA' (typo, no space)."""
+    p = _build_min(tmp_path, "a.xlsx", [
+        ("COSTO FINAL PROYECTO +CIF + GA", 450_943.66),
+    ])
+    assert extract_xlsx_summary(p)["costo_total"] == pytest.approx(450_943.66)
+
+
+def test_costo_without_cif_suffix(tmp_path):
+    """Real file has 'COSTO FINAL PROYECTO ' (no + CIF suffix)."""
+    p = _build_min(tmp_path, "a.xlsx", [
+        ("COSTO FINAL PROYECTO ", 2_655_347.73),
+    ])
+    assert extract_xlsx_summary(p)["costo_total"] == pytest.approx(2_655_347.73)
+
+
+def test_costo_with_gb_suffix(tmp_path):
+    """Real file has 'COSTO + CIF + GB' (different gastos abbreviation)."""
+    p = _build_min(tmp_path, "a.xlsx", [
+        ("COSTO + CIF + GB", 2_085_225.78),
+    ])
+    assert extract_xlsx_summary(p)["costo_total"] == pytest.approx(2_085_225.78)
+
+
+def test_precio_with_dcto_pct_picked_over_sin_descuento(tmp_path):
+    """When both list price and discounted price exist, return the discounted one."""
+    p = _build_min(tmp_path, "a.xlsx", [
+        ("PRECIO VENTA S/DESCUENTO", 4_170_451.56),
+        ("PRECIO VENTA (20% DCTO)", 4_003_252.0),
+    ])
+    summary = extract_xlsx_summary(p)
+    assert summary["precio_venta_vendedor"] == pytest.approx(4_003_252.0)
+    assert summary["precio_venta_lista"] == pytest.approx(4_170_451.56)
+
+
+def test_precio_bare_label_used_when_no_specific(tmp_path):
+    """File with only 'PRECIO VENTA' (bare) — that's the vendedor price."""
+    p = _build_min(tmp_path, "a.xlsx", [
+        ("PRECIO VENTA", 2_633_080.0),
+    ])
+    assert extract_xlsx_summary(p)["precio_venta_vendedor"] == pytest.approx(2_633_080.0)
+
+
+def test_sin_descuento_not_picked_as_vendedor(tmp_path):
+    """If only 'PRECIO VENTA (SIN DESCUENTO)' exists, vendedor must be None
+    (it's a list price, not actual sell price)."""
+    p = _build_min(tmp_path, "a.xlsx", [
+        ("PRECIO VENTA (SIN DESCUENTO)", 1_000_000.0),
+    ])
+    summary = extract_xlsx_summary(p)
+    assert summary["precio_venta_vendedor"] is None
+    assert summary["precio_venta_lista"] == pytest.approx(1_000_000.0)

@@ -109,6 +109,52 @@ def nv_mismatch_xlsx_path(tmp_path):
     )
 
 
+def _build_np_costo_proy_xlsx(
+    path: Path,
+    *,
+    proyecto: str = "TEST NP",
+    nv: str | int = 9999,
+    costo_total: float = 1_500_000.0,
+    precio_real: float = 2_100_000.0,
+    ganancia_materiales: float = 600_000.0,
+) -> Path:
+    """Build a minimal NP-format xlsx with COSTO + CIF + GASTOS, PRECIO VENTA
+    REAL (DCTO: X%), and GANANCIA MATERIALES labels — the alternate format
+    used in 'Nota de Pedido' files."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "COSTO PROY"
+    ws.cell(row=2, column=3, value="Proyecto:")
+    ws.cell(row=2, column=4, value=proyecto)
+    ws.cell(row=3, column=3, value="Nv:")
+    ws.cell(row=3, column=4, value=nv)
+    # NP-specific labels
+    ws.cell(row=41, column=45, value="COSTO + CIF + GASTOS")
+    ws.cell(row=41, column=50, value=costo_total)
+    ws.cell(row=43, column=45, value="PRECIO VENTA ESTIMADO")
+    ws.cell(row=43, column=50, value=precio_real * 1.5)  # estimado higher than real
+    ws.cell(row=45, column=45, value="PRECIO VENTA REAL (DCTO: 30%)")
+    ws.cell(row=45, column=50, value=precio_real)
+    ws.cell(row=47, column=45, value="GANANCIA MATERIALES ")
+    ws.cell(row=47, column=50, value=ganancia_materiales)
+    wb.save(path)
+    return path
+
+
+@pytest.fixture
+def np_xlsx_path(tmp_path):
+    """An NP-format xlsx — used by NV folders that have 'Nota de Pedido'
+    files instead of (or in addition to) the canonical NV cost analysis."""
+    return _build_np_costo_proy_xlsx(
+        tmp_path / "np.xlsx",
+        proyecto="FPG SPA",
+        nv=1466,
+        costo_total=1_527_713.60,
+        precio_real=2_174_843.0,
+        ganancia_materiales=647_129.40,
+    )
+
+
 @pytest.fixture
 def folder_canonical(tmp_path, canonical_xlsx_path):
     """A folder with the canonical project xlsx inside, named per convention."""

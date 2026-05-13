@@ -47,15 +47,29 @@ def parse_folder_info(xlsx_path: Path) -> FolderInfo:
     )
 
 
-_LABEL_COSTO = "COSTO FINAL PROYECTO + CIF"
-_LABEL_PRECIO_LISTA = "PRECIO VENTA (SIN DESCUENTO)"
-_LABEL_PRECIO_VENDEDOR = "PRECIO VENTA VENDEDOR"
-_LABEL_GANANCIA = "GANANCIA"
+# Label-matching strategy:
+# Real xlsx files use many variations of the same concept:
+#   - "COSTO FINAL PROYECTO + CIF" (canonical)
+#   - "COSTO FINAL PROYECTO +CIF + GA" (typo, no space)
+#   - "COSTO FINAL PROYECTO" (no suffix)
+#   - "COSTO + CIF + GASTOS" (NP format)
+#   - "COSTO + CIF + GB" (NP format variation)
+# For precio venta:
+#   - "PRECIO VENTA VENDEDOR" (NV canonical)
+#   - "PRECIO VENTA REAL (DCTO: X%)" (NP format)
+#   - "PRECIO VENTA (20% DCTO)", "PRECIO VENTA (10% DCTO)", ... (with discount)
+#   - "PRECIO VENTA" (bare)
+# So we use dedicated finders that try multiple strategies, distinguishing
+# between list price (sin descuento, estimado) and the actual vendedor price.
+_LABEL_GANANCIA_ALIASES = ["GANANCIA"]  # matches "GANANCIA MATERIALES" via startswith
 _LABEL_PROYECTO = "Proyecto:"
 _LABEL_NV = "Nv:"
 _LABEL_VENDEDOR = "Vendedor:"
 _LABEL_CIF = "CIF:"
 _LABEL_GA = "G.A"
+
+# Strings that disqualify a "PRECIO VENTA ..." cell from being the vendedor price
+_PRECIO_LISTA_MARKERS = ("SIN DESCUENTO", "S/DESCUENTO", "ESTIMADO", "LISTA")
 
 
 def _find_label_value(ws, label: str, min_numeric: float = 0.0):
@@ -93,6 +107,84 @@ def _find_label_string(ws, label: str):
     return None
 
 
+def _find_first_match(ws, labels: list[str], min_numeric: float = 0.0):
+    """Try each label in order, return the first match. Useful for fields
+    that have multiple possible names across xlsx formats (NV vs NP)."""
+    for label in labels:
+        v = _find_label_value(ws, label, min_numeric=min_numeric)
+        if v is not None:
+            return v
+    return None
+
+
+def _find_costo_total(ws):
+    """Find the project's final cost. Tolerates layout variations:
+    'COSTO FINAL PROYECTO + CIF', 'COSTO FINAL PROYECTO +CIF + GA',
+    'COSTO FINAL PROYECTO', 'COSTO + CIF + GASTOS', 'COSTO + CIF + GB'."""
+    # Order matters: 'COSTO FINAL PROYECTO' is the most generic NV label and
+    # matches all NV variations via startswith. 'COSTO + CIF' catches the
+    # NP-format variations.
+    for label in ("COSTO FINAL PROYECTO", "COSTO + CIF"):
+        v = _find_label_value(ws, label, min_numeric=1000.0)
+        if v is not None:
+            return v
+    return None
+
+
+def _find_precio_venta_vendedor(ws):
+    """Find the 'precio venta' actually charged (with discount applied if any),
+    distinct from the list price ('sin descuento') and estimated price."""
+    # Priority 1: exact specific labels
+    for label in ("PRECIO VENTA VENDEDOR", "PRECIO VENTA REAL"):
+        v = _find_label_value(ws, label, min_numeric=1000.0)
+        if v is not None:
+            return v
+    # Priority 2: any 'PRECIO VENTA ...' cell whose label includes a discount
+    # indicator (DCTO or %) — that's the final price after discount
+    for row in ws.iter_rows(values_only=True):
+        for j, cell in enumerate(row):
+            if cell is None:
+                continue
+            s = str(cell).strip().upper()
+            if not s.startswith("PRECIO VENTA"):
+                continue
+            if "DCTO" in s or "%" in s:
+                for v in row[j + 1:]:
+                    if isinstance(v, (int, float)) and abs(v) > 1000:
+                        return float(v)
+    # Priority 3: any 'PRECIO VENTA' cell that is NOT a list/estimado price
+    for row in ws.iter_rows(values_only=True):
+        for j, cell in enumerate(row):
+            if cell is None:
+                continue
+            s = str(cell).strip().upper()
+            if not s.startswith("PRECIO VENTA"):
+                continue
+            if any(m in s for m in _PRECIO_LISTA_MARKERS):
+                continue
+            for v in row[j + 1:]:
+                if isinstance(v, (int, float)) and abs(v) > 1000:
+                    return float(v)
+    return None
+
+
+def _find_precio_venta_lista(ws):
+    """Find the list price (before discount), if present. Markers like
+    'SIN DESCUENTO' or 'ESTIMADO' indicate this is the pre-discount value."""
+    for row in ws.iter_rows(values_only=True):
+        for j, cell in enumerate(row):
+            if cell is None:
+                continue
+            s = str(cell).strip().upper()
+            if not s.startswith("PRECIO VENTA"):
+                continue
+            if any(m in s for m in _PRECIO_LISTA_MARKERS):
+                for v in row[j + 1:]:
+                    if isinstance(v, (int, float)) and abs(v) > 1000:
+                        return float(v)
+    return None
+
+
 def _normalize_str(s) -> str | None:
     """Trim and collapse internal whitespace (tabs, repeated spaces)."""
     if s is None:
@@ -118,10 +210,10 @@ def extract_xlsx_summary(xlsx_path: Path) -> dict:
         "vendedor": str(vendedor_raw).strip() if vendedor_raw is not None else None,
         "cif": _find_label_value(ws, _LABEL_CIF),
         "ga": _find_label_value(ws, _LABEL_GA),
-        "costo_total": _find_label_value(ws, _LABEL_COSTO, min_numeric=1000.0),
-        "precio_venta_lista": _find_label_value(ws, _LABEL_PRECIO_LISTA, min_numeric=1000.0),
-        "precio_venta_vendedor": _find_label_value(ws, _LABEL_PRECIO_VENDEDOR, min_numeric=1000.0),
-        "ganancia_xlsx": _find_label_value(ws, _LABEL_GANANCIA, min_numeric=-1e12),
+        "costo_total": _find_costo_total(ws),
+        "precio_venta_lista": _find_precio_venta_lista(ws),
+        "precio_venta_vendedor": _find_precio_venta_vendedor(ws),
+        "ganancia_xlsx": _find_first_match(ws, _LABEL_GANANCIA_ALIASES, min_numeric=-1e12),
     }
 
 
